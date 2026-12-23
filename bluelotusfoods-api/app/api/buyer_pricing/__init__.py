@@ -9,6 +9,7 @@ from .vendors import router as vendors_router
 from .clearing_charges import router as clearing_charges_router
 from .buyer_estimates import router as buyer_estimates_router
 from .clearing_calculator import router as clearing_calculator_router
+from .credits import router as credits_router
 
 # Include sub-routers
 router.include_router(buyers_router, tags=["buyer-pricing-buyers"])
@@ -17,3 +18,4 @@ router.include_router(vendors_router, prefix="/vendors", tags=["buyer-pricing-ve
 router.include_router(clearing_charges_router, prefix="/clearing-charges", tags=["buyer-pricing-clearing"])
 router.include_router(buyer_estimates_router, prefix="/buyer-estimates", tags=["buyer-pricing-persistence"])
 router.include_router(clearing_calculator_router, prefix="/clearing-calculator", tags=["buyer-pricing-calculator"])
+router.include_router(credits_router, prefix="/credits", tags=["buyer-pricing-credits"])

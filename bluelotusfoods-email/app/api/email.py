@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, status
-from app.schemas.email import VendorQuoteEmailRequest, OwnerNotificationEmailRequest, EmailResponse, VendorQuoteData, BuyerPricingEmailRequest, OwnerEstimateNotificationRequest, SendBPLEmailRequest, SendBPLUploadedEmailRequest
+from app.schemas.email import VendorQuoteEmailRequest, OwnerNotificationEmailRequest, EmailResponse, VendorQuoteData, BuyerPricingEmailRequest, OwnerEstimateNotificationRequest, SendBPLEmailRequest, SendBPLUploadedEmailRequest, SendCreditOwnerEmailRequest
 from app.services.email_service import EmailService
 import structlog
 
@@ -215,3 +215,13 @@ async def send_bpl_uploaded_email(request: SendBPLUploadedEmailRequest):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to send uploaded BPL email: {str(e)} | Traceback: {error_details[:500]}"
         )
+
+
+@router.post("/credits/send-owner", response_model=EmailResponse)
+async def send_credit_owner_email(request: SendCreditOwnerEmailRequest):
+    """Send the buyer credit note PDF (BPL + credit columns, KG) to the owner only."""
+    logger.info(f"Received credit note email request for PO {request.po_number}: -${request.credit_amount}")
+    result = await email_service.send_credit_owner_email(request)
+    if not result.success:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=result.message)
+    return result

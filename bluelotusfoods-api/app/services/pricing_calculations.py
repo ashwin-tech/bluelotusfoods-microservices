@@ -20,6 +20,11 @@ def lbs_to_kg(lbs: Decimal) -> Decimal:
     return lbs / KG_TO_LBS
 
 
+def price_per_lb_to_per_kg(per_lb: Decimal) -> Decimal:
+    """Convert a $/lb price to $/kg (prices scale inversely to weights)."""
+    return per_lb * KG_TO_LBS
+
+
 def convert_fish_size_to_lbs(fish_size: Optional[str]) -> Optional[str]:
     """
     Convert a fish size string from kg to lbs (no unit suffix in output).

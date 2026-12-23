@@ -73,7 +73,8 @@ def format_date(date_str) -> str:
 
 def group_items_by_fish_cut_grade_port(items: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Group items by species/cut/grade/size/vendor, merging ports with identical price tiers.
-    Sort: multi-port groups first, then by port string, then fish/cut/grade/size."""
+    Sort: multi-port groups first, then by port string, then fish/cut/grade/size.
+    Rows within a group are sorted by weight (offer_quantity) ascending."""
     from collections import defaultdict
 
     # Step 1: bucket by species/cut/grade/size/vendor/port
@@ -111,9 +112,10 @@ def group_items_by_fish_cut_grade_port(items: List[Dict[str, Any]]) -> Dict[str,
         else:
             display_groups[group_key]['ports'].append(first['port_code'])
 
-    # Sort ports within each group alphabetically
+    # Sort ports alphabetically and weight tiers ascending within each group
     for g in display_groups.values():
         g['ports'].sort()
+        g['items'] = sorted(g['items'], key=lambda i: float(i.get('offer_quantity') or 0))
 
     # Sort groups: multi-port first → port string → fish → cut → grade → size
     def _sort_key(kv):
@@ -673,54 +675,7 @@ def generate_bpl_owner_pdf(bpl_data: Dict[str, Any]) -> bytes:
     styles = getSampleStyleSheet()
     brand = colors.HexColor('#0A3D5C')
 
-    # ── Header banner with logo ──
-    if os.path.exists(LOGO_PATH):
-        logo_img = Image(LOGO_PATH, width=0.8*inch, height=0.8*inch)
-        header_data = [[
-            logo_img,
-            Paragraph("<b>Blue Lotus Foods LLC</b>", ParagraphStyle(
-                'BannerLeft', fontSize=18, textColor=colors.white, alignment=TA_LEFT)),
-            Paragraph("<b>Detailed BPL</b>", ParagraphStyle(
-                'BannerRight', fontSize=14, textColor=colors.white, alignment=TA_RIGHT)),
-        ]]
-        header_table = Table(header_data, colWidths=[1.0*inch, 4.2*inch, 2.3*inch])
-        header_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, -1), brand),
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('LEFTPADDING', (0, 0), (0, 0), 10),
-            ('RIGHTPADDING', (-1, 0), (-1, 0), 10),
-            ('TOPPADDING', (0, 0), (-1, -1), 5),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
-        ]))
-        elements.append(header_table)
-        elements.append(Spacer(1, 0.15*inch))
-
-    # ── Shipment info grid ──
-    po_number = bpl_data.get('po_number', 'N/A')
-    invoice_number = bpl_data.get('invoice_number') or 'N/A'
-    air_way_bill = bpl_data.get('air_way_bill') or 'N/A'
-    packed_date = format_date(bpl_data.get('packed_date')) if bpl_data.get('packed_date') else 'N/A'
-    expiry_date = format_date(bpl_data.get('expiry_date')) if bpl_data.get('expiry_date') else 'N/A'
-    port_code = bpl_data.get('port_code', 'N/A')
-    total_boxes = bpl_data.get('total_boxes', 0)
-
-    info_data = [
-        ['PO #:', po_number, 'Port:', port_code],
-        ['Invoice #:', invoice_number, 'Total Boxes:', str(total_boxes)],
-        ['Air Way Bill #:', air_way_bill, '', ''],
-        ['Packed Date:', packed_date, 'Expiry Date:', expiry_date],
-    ]
-    info_table = Table(info_data, colWidths=[1.1*inch, 2.4*inch, 1.1*inch, 2.4*inch])
-    info_table.setStyle(TableStyle([
-        ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
-        ('FONTNAME', (2, 0), (2, -1), 'Helvetica-Bold'),
-        ('TEXTCOLOR', (0, 0), (0, -1), brand),
-        ('TEXTCOLOR', (2, 0), (2, -1), brand),
-        ('FONTSIZE', (0, 0), (-1, -1), 10),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
-    ]))
-    elements.append(info_table)
-    elements.append(Spacer(1, 0.2*inch))
+    _build_bpl_owner_header(elements, bpl_data, brand, 'Detailed BPL')
 
     # ── Box details per PO item ──
     _build_bpl_box_tables(elements, bpl_data, styles, brand, owner_mode=True)
@@ -819,6 +774,59 @@ def generate_bpl_vendor_pdf(bpl_data: Dict[str, Any]) -> bytes:
     pdf_bytes = buffer.getvalue()
     buffer.close()
     return pdf_bytes
+
+
+def _build_bpl_owner_header(elements, bpl_data: Dict[str, Any], brand, title: str, extra_rows=None):
+    """Shared owner header: Blue Lotus banner (logo + title) and the BPL shipment grid.
+    Used by the detailed BPL and the buyer credit note. extra_rows are prepended to the grid."""
+    # ── Header banner with logo ──
+    if os.path.exists(LOGO_PATH):
+        logo_img = Image(LOGO_PATH, width=0.8*inch, height=0.8*inch)
+        header_data = [[
+            logo_img,
+            Paragraph("<b>Blue Lotus Foods LLC</b>", ParagraphStyle(
+                'BannerLeft', fontSize=18, textColor=colors.white, alignment=TA_LEFT)),
+            Paragraph(f"<b>{esc(title)}</b>", ParagraphStyle(
+                'BannerRight', fontSize=14, textColor=colors.white, alignment=TA_RIGHT)),
+        ]]
+        header_table = Table(header_data, colWidths=[1.0*inch, 4.2*inch, 2.3*inch])
+        header_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), brand),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('LEFTPADDING', (0, 0), (0, 0), 10),
+            ('RIGHTPADDING', (-1, 0), (-1, 0), 10),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+        ]))
+        elements.append(header_table)
+        elements.append(Spacer(1, 0.15*inch))
+
+    # ── Shipment info grid ──
+    po_number = bpl_data.get('po_number', 'N/A')
+    invoice_number = bpl_data.get('invoice_number') or 'N/A'
+    air_way_bill = bpl_data.get('air_way_bill') or 'N/A'
+    packed_date = format_date(bpl_data.get('packed_date')) if bpl_data.get('packed_date') else 'N/A'
+    expiry_date = format_date(bpl_data.get('expiry_date')) if bpl_data.get('expiry_date') else 'N/A'
+    port_code = bpl_data.get('port_code', 'N/A')
+    total_boxes = bpl_data.get('total_boxes', 0)
+
+    info_data = list(extra_rows or []) + [
+        ['PO #:', po_number, 'Port:', port_code],
+        ['Invoice #:', invoice_number, 'Total Boxes:', str(total_boxes)],
+        ['Air Way Bill #:', air_way_bill, '', ''],
+        ['Packed Date:', packed_date, 'Expiry Date:', expiry_date],
+    ]
+    info_table = Table(info_data, colWidths=[1.1*inch, 2.4*inch, 1.1*inch, 2.4*inch])
+    info_table.setStyle(TableStyle([
+        ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+        ('FONTNAME', (2, 0), (2, -1), 'Helvetica-Bold'),
+        ('TEXTCOLOR', (0, 0), (0, -1), brand),
+        ('TEXTCOLOR', (2, 0), (2, -1), brand),
+        ('FONTSIZE', (0, 0), (-1, -1), 10),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+    ]))
+    elements.append(info_table)
+    elements.append(Spacer(1, 0.2*inch))
 
 
 def _fmt_weight_range(from_kg: float, to_kg: float) -> str:
@@ -1020,3 +1028,171 @@ def _build_bpl_box_tables(elements, bpl_data: Dict[str, Any], styles, accent_col
             ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#f1f5f9')),
         ]))
         elements.append(sum_table)
+
+
+# ═══════════════════════════════════════════════════════════
+# BUYER CREDIT NOTE (owner only) — reuses the owner BPL layout
+# ═══════════════════════════════════════════════════════════
+
+
+def generate_credit_owner_pdf(credit_data: Dict[str, Any]) -> bytes:
+    """
+    Owner credit note: the detailed BPL with credit columns added.
+    Everything is in KG — credit $/kg, final vendor $/kg, credit $.
+    """
+    import io
+
+    buffer = io.BytesIO()
+    doc = BaseDocTemplate(buffer, pagesize=letter,
+                         rightMargin=0.5*inch, leftMargin=0.5*inch,
+                         topMargin=0.5*inch, bottomMargin=0.9*inch)
+    frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height, id='normal')
+    doc.addPageTemplates([PageTemplate(id='main', frames=frame, onPage=add_page_footer)])
+
+    elements = []
+    styles = getSampleStyleSheet()
+    brand = colors.HexColor('#0A3D5C')
+    credit_red = '#BE123C'
+
+    _build_bpl_owner_header(elements, credit_data, brand, 'Credit Note', extra_rows=[
+        ['Company:', credit_data.get('company_name', 'N/A'), 'Estimate #:', credit_data.get('estimate_number', 'N/A')],
+        ['Vendor:', credit_data.get('vendor_name', 'N/A'), 'Submitted by:', credit_data.get('submitted_by') or 'N/A'],
+    ])
+
+    cell = ParagraphStyle('CreditCell', fontSize=8, leading=11)
+    cell_r = ParagraphStyle('CreditCellR', parent=cell, alignment=TA_RIGHT)
+
+    def money(v: float) -> str:
+        return f"{v:,.2f}"
+
+    def credit_cols(credits):
+        """Stacked lines for the credit columns, one line per fish ('—' if not credited)."""
+        per_kg, final, amount, reason = [], [], [], []
+        for c in credits:
+            if c:
+                per_kg.append(money(c['credit_per_kg']))
+                final.append(money(c['final_price_per_kg']))
+                amount.append(f"<font color='{credit_red}'>-{money(c['credit_amount'])}</font>")
+                reason.append(esc(c['reason']))
+            else:
+                # &nbsp; keeps an empty line so reasons stay aligned with their fish
+                per_kg.append('—'); final.append('—'); amount.append('—'); reason.append('&nbsp;')
+        return [Paragraph('<br/>'.join(per_kg), cell_r), Paragraph('<br/>'.join(final), cell_r),
+                Paragraph('<br/>'.join(amount), cell_r), Paragraph('<br/>'.join(reason), cell)]
+
+    summary = []  # (label, weight_kg, vendor $/kg, invoice, credit)
+
+    for item in credit_data.get('items', []):
+        label = f"{esc(item['fish_name'])} · {esc(item['cut_name'])} · {esc(item['grade_name'])}"
+        if item.get('fish_size'):
+            label += f" · {esc(item['fish_size'])}"
+
+        # Sub-header bar (same as BPL) with the vendor's price per KG
+        bar = Table([[
+            Paragraph(f"<b>{label}</b>", ParagraphStyle('CreditSub', fontSize=10, textColor=colors.white)),
+            Paragraph(f"Vendor <b>${money(item['vendor_price_per_kg'])}/KG</b>",
+                      ParagraphStyle('CreditSubR', fontSize=10, textColor=colors.white, alignment=TA_RIGHT)),
+        ]], colWidths=[5.0*inch, 2.5*inch])
+        bar.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), brand),
+            ('LEFTPADDING', (0, 0), (-1, -1), 8),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        elements.append(bar)
+        elements.append(Spacer(1, 0.08*inch))
+
+        table_data = [['Box #', '# Pcs', 'Individual Wt (KG)', 'Credit ($/KG)',
+                       'Final ($/KG)', 'Credit ($)', 'Reason', 'Total Wt (KG)']]
+        total_kg = 0.0
+        boxes = item.get('boxes', [])
+
+        if not boxes:
+            # Uploaded BPL — one credit on the whole product
+            wt = float(item['invoice_weight_kg'])
+            total_kg = wt
+            table_data.append(['—', '—', Paragraph('Whole product', cell), *credit_cols([item.get('credit')]),
+                               f"{wt:,.1f}"])
+
+        for box in boxes:
+            pieces = box.get('pieces', [])
+            if pieces:
+                weights = Paragraph('<br/>'.join(
+                    f"Pc{p['piece_number']}: {float(p['weight_kg']):.1f}" for p in pieces), cell)
+                credits = [p.get('credit') for p in pieces]
+                box_kg = sum(float(p['weight_kg']) for p in pieces)
+            else:
+                from_kg, to_kg = box.get('weight_range_from_kg'), box.get('weight_range_to_kg')
+                weights = Paragraph(
+                    f"Range {float(from_kg):.3f}–{float(to_kg):.3f}" if from_kg is not None and to_kg is not None
+                    else 'Whole box', cell)
+                credits = [box.get('credit')]
+                box_kg = float(box.get('net_weight_kg', 0))
+            total_kg += box_kg
+            table_data.append([str(box['box_number']), str(box.get('num_pieces', len(pieces))),
+                               weights, *credit_cols(credits), f"{box_kg:.1f}"])
+
+        table_data.append(['', '', '', '', '',
+                           Paragraph(f"<font color='{credit_red}'><b>-{money(item['credit_amount'])}</b></font>", cell_r)
+                           if item['credit_amount'] else '—',
+                           '', f"{total_kg:,.1f}"])
+
+        t = Table(table_data, colWidths=[0.45*inch, 0.45*inch, 1.3*inch, 0.95*inch,
+                                         0.95*inch, 0.95*inch, 1.45*inch, 1.0*inch], repeatRows=1)
+        t.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, -1), 8.5),
+            ('GRID', (0, 0), (-1, -2), 0.5, colors.HexColor('#D1D5DB')),
+            ('LINEABOVE', (0, -1), (-1, -1), 1, brand),
+            ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
+            ('ALIGN', (0, 0), (1, -1), 'CENTER'),
+            ('ALIGN', (3, 0), (5, 0), 'RIGHT'),
+            ('ALIGN', (7, 0), (7, -1), 'RIGHT'),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        elements.append(t)
+        elements.append(Spacer(1, 0.15*inch))
+
+        summary.append((label, float(item['invoice_weight_kg']), float(item['vendor_price_per_kg']),
+                        float(item['vendor_invoice']), float(item['credit_amount'])))
+
+    # ── Vendor invoice summary (KG) ──
+    hdr = ParagraphStyle('SumCell', fontSize=9, leading=11)
+    sum_data = [['', 'Wt (KG)', 'Vendor ($/KG)', 'Invoice ($)', 'Credit ($)', 'Net ($)']]
+    for label, kg, price, invoice, credit in summary:
+        sum_data.append([Paragraph(label, hdr), f"{kg:,.1f}", money(price), money(invoice),
+                         f"-{money(credit)}" if credit else '—', money(invoice - credit)])
+    sum_data.append([Paragraph('<b>Total</b>', hdr), f"{sum(r[1] for r in summary):,.1f}", '',
+                     money(credit_data['vendor_invoice']), f"-{money(credit_data['credit_amount'])}",
+                     money(credit_data['net_vendor_invoice'])])
+    sum_table = Table(sum_data, colWidths=[2.7*inch, 0.8*inch, 1.0*inch, 1.0*inch, 1.0*inch, 1.0*inch])
+    sum_table.setStyle(TableStyle([
+        ('FONTSIZE', (0, 0), (-1, -1), 9),
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
+        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ('GRID', (0, 0), (-1, -2), 0.5, colors.HexColor('#D1D5DB')),
+        ('ALIGN', (1, 0), (-1, -1), 'RIGHT'),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('TEXTCOLOR', (4, 1), (4, -1), colors.HexColor(credit_red)),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+        ('LINEABOVE', (0, -1), (-1, -1), 1.5, brand),
+        ('FONTNAME', (0, -1), (-1, -1), 'Helvetica-Bold'),
+        ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#f1f5f9')),
+    ]))
+    elements.append(Spacer(1, 0.1*inch))
+    elements.append(sum_table)
+
+    if credit_data.get('notes'):
+        elements.append(Spacer(1, 0.15*inch))
+        elements.append(Paragraph("<b>Notes:</b>", styles['Normal']))
+        elements.append(Paragraph(esc(credit_data['notes']), styles['Normal']))
+
+    doc.build(elements)
+    pdf_bytes = buffer.getvalue()
+    buffer.close()
+    return pdf_bytes

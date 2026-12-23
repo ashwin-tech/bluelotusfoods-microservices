@@ -148,3 +148,63 @@ class SendBPLUploadedEmailRequest(BaseModel):
     notes: Optional[str] = None
     attachment_bytes: str       # base64-encoded file content
     attachment_filename: str
+
+
+# ─── Buyer credit note (owner only) ───────────────────────────
+# All prices/credits are per KG; the API converts the buyer's $/lb credit.
+
+class CreditInfo(BaseModel):
+    """Credit applied to one fish, range box, or whole product."""
+    credit_per_kg: float
+    final_price_per_kg: float
+    credit_amount: float
+    reason: str
+
+
+class CreditPiece(BaseModel):
+    piece_number: int
+    weight_kg: float
+    credit: Optional[CreditInfo] = None
+
+
+class CreditBox(BaseModel):
+    box_number: int
+    num_pieces: int
+    net_weight_kg: float
+    pieces: List[CreditPiece] = []
+    weight_range_from_kg: Optional[float] = None
+    weight_range_to_kg: Optional[float] = None
+    credit: Optional[CreditInfo] = None     # range-mode box (no pieces)
+
+
+class CreditItem(BaseModel):
+    fish_name: str
+    cut_name: str
+    grade_name: str
+    fish_size: Optional[str] = None
+    vendor_price_per_kg: float
+    invoice_weight_kg: float
+    vendor_invoice: float
+    credit_amount: float
+    boxes: List[CreditBox] = []
+    credit: Optional[CreditInfo] = None     # uploaded BPL (no boxes)
+
+
+class SendCreditOwnerEmailRequest(BaseModel):
+    owner_email: str
+    po_number: str
+    port_code: str
+    vendor_name: str
+    company_name: str
+    estimate_number: str
+    invoice_number: Optional[str] = None
+    air_way_bill: Optional[str] = None
+    packed_date: Optional[str] = None
+    expiry_date: Optional[str] = None
+    total_boxes: int = 0
+    notes: Optional[str] = None
+    submitted_by: Optional[str] = None
+    items: List[CreditItem]
+    vendor_invoice: float
+    credit_amount: float
+    net_vendor_invoice: float
