@@ -12,6 +12,10 @@ class FishSpeciesIn(BaseModel):
     scientific_name: str
 
 
+class CreditEligibleIn(BaseModel):
+    credit_eligible: bool
+
+
 class FishCutIn(BaseModel):
     code: str
     name: str
@@ -57,6 +61,20 @@ def deactivate_fish_species(species_id: int):
                 raise HTTPException(status_code=404, detail="Species not found")
             conn.commit()
             return {"success": True}
+
+
+@router.patch("/types/{species_id}/credit-eligible")
+def set_species_credit_eligible(species_id: int, body: CreditEligibleIn):
+    """Admin toggle: whether buyers can give credits on this species."""
+    with get_conn() as conn:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(DatabaseQueries.FISH['update_species_credit_eligible'],
+                        (body.credit_eligible, species_id))
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="Species not found")
+            conn.commit()
+            return row
 
 
 @router.put("/types/{species_id}")

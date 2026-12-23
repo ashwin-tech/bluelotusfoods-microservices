@@ -26,6 +26,7 @@ class Product(BaseModel):
     price_per_kg: float
     quantity: int
     fish_size_id: Optional[int] = None
+    commission_per_kg: float = 0  # vendor commission to BLF, per KG
 
 class Quote(BaseModel):
     id: int
@@ -91,7 +92,7 @@ async def create_quote(quote: Quote):
 
                     cur.execute(
                         DatabaseQueries.QUOTES['insert_product'],
-                        (quote.id, fish_id, product.weight_range, product.fish_size_id, cut_id, grade_id, product.price_per_kg, product.quantity)
+                        (quote.id, fish_id, product.weight_range, product.fish_size_id, cut_id, grade_id, product.price_per_kg, product.quantity, product.commission_per_kg)
                     )
 
                 conn.commit()

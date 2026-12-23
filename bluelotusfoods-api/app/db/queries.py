@@ -83,7 +83,7 @@ INSERT_DICTIONARY = """
 # FISH QUERIES
 # =====================================================
 GET_FISH_TYPES = """
-    SELECT id, common_name, scientific_name
+    SELECT id, common_name, scientific_name, credit_eligible
     FROM fish_species
     WHERE is_active = TRUE
     ORDER BY id
@@ -100,13 +100,19 @@ GET_FISH_GRADES = """
 INSERT_FISH_SPECIES = """
     INSERT INTO fish_species (common_name, scientific_name, is_active)
     VALUES (%s, %s, TRUE)
-    RETURNING id, common_name, scientific_name
+    RETURNING id, common_name, scientific_name, credit_eligible
 """
 
 UPDATE_FISH_SPECIES = """
     UPDATE fish_species SET common_name=%s, scientific_name=%s
     WHERE id=%s
-    RETURNING id, common_name, scientific_name
+    RETURNING id, common_name, scientific_name, credit_eligible
+"""
+
+UPDATE_FISH_SPECIES_CREDIT_ELIGIBLE = """
+    UPDATE fish_species SET credit_eligible=%s
+    WHERE id=%s
+    RETURNING id, common_name, scientific_name, credit_eligible
 """
 
 DEACTIVATE_FISH_SPECIES = """
@@ -194,8 +200,8 @@ INSERT_QUOTE_DESTINATION = """
 """
 
 INSERT_QUOTE_PRODUCT = """
-    INSERT INTO quote_product (quote_id, fish_id, weight_range, fish_size_id, cut, grade, price_per_kg, quantity)
-    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+    INSERT INTO quote_product (quote_id, fish_id, weight_range, fish_size_id, cut, grade, price_per_kg, quantity, commission_per_kg)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
 """
 
 GET_VENDOR_QUOTE_FOR_EMAIL = """
@@ -566,7 +572,8 @@ GET_VENDOR_QUOTE_PRODUCTS = """
         fsz.lbs_label,
         fsz.lbs_max,
         qp.price_per_kg,
-        qp.quantity
+        qp.quantity,
+        qp.commission_per_kg
     FROM quote_product qp
     JOIN fish_species fs ON qp.fish_id = fs.id
     JOIN fish_cut fc ON qp.cut = fc.id
@@ -608,8 +615,8 @@ INSERT_PURCHASE_ORDER_ITEM = """
     INSERT INTO purchase_order_item
         (po_id, fish_name, cut_name, grade_name, fish_size, port_code,
          destination_name, price_per_kg, airfreight_per_kg, total_per_kg,
-         order_weight_lbs, order_weight_kg)
-    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+         order_weight_lbs, order_weight_kg, commission_per_kg)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
 """
 
 GET_PO_FOR_UPDATE = """
@@ -718,12 +725,21 @@ GET_FULFILLED_PO_REPORT = """
             be.company_id,
             c.name                                                  AS company_name,
             v.code                                                  AS vendor_code,
+            poi.id                                                  AS po_item_id,
+            pc.status                                               AS credit_status,
+            COALESCE(cr.credit_amount, 0)                           AS credit_amount,
+            COALESCE((
+                SELECT BOOL_OR(fs.credit_eligible)
+                FROM fish_species fs
+                WHERE fs.common_name = poi.fish_name
+            ), false)                                               AS credit_eligible,
             poi.fish_name,
             poi.cut_name,
             poi.grade_name,
             poi.fish_size,
             poi.port_code,
             poi.total_per_kg                                        AS vendor_price_per_kg,
+            poi.commission_per_kg,
             poi.fulfilled_weight_kg,
             poi.fulfilled_weight_lbs,
             bei.price                                               AS buyer_price_per_lb,
@@ -786,6 +802,13 @@ GET_FULFILLED_PO_REPORT = """
             FROM purchase_order_audit
             WHERE po_id = po.id
         ) audit ON true
+        LEFT JOIN po_credit pc ON pc.po_id = po.id
+        LEFT JOIN LATERAL (
+            SELECT SUM(pcl.credit_amount) AS credit_amount
+            FROM po_credit_line pcl
+            WHERE pcl.credit_id  = pc.id
+              AND pcl.po_item_id = poi.id
+        ) cr ON true
         WHERE po.status = 'fulfilled'
           AND po.created_at >= %s
           AND po.created_at <  %s
@@ -819,6 +842,15 @@ GET_FULFILLED_PO_REPORT = """
         vendor_price_per_kg, fulfilled_weight_kg, fulfilled_weight_lbs,
         buyer_price_per_lb, margin_per_lb, fulfilled_at,
         clearing_bracket,
+        po_item_id, credit_status, credit_amount, credit_eligible,
+        -- Vendor commission: on the full fulfilled weight, never reduced by credits.
+        -- BLF pays the vendor: invoice − commission − credit.
+        commission_per_kg,
+        ROUND((commission_per_kg * fulfilled_weight_kg)::numeric, 2)  AS commission_total,
+        ROUND((commission_per_kg / 2.205)::numeric, 2)               AS commission_per_lb,
+        -- Weighted average credit per lb across all credited fish of this item
+        ROUND((credit_amount / NULLIF(fulfilled_weight_lbs, 0))::numeric, 4)
+                                                                    AS credit_per_lb_avg,
         -- Weight share of this species within the PO
         ROUND((fulfilled_weight_lbs / po_total_lbs * 100)::numeric, 1)
                                                                     AS weight_pct,
@@ -1069,6 +1101,143 @@ INSERT_BPL_UPLOAD = """
     RETURNING id
 """
 
+# =====================================================
+# PO CREDIT QUERIES
+# =====================================================
+GET_CREDIT_PO_HEADER = """
+    SELECT
+        po.id AS po_id, po.po_number, po.status AS po_status, po.port_code,
+        po.estimate_id, be.estimate_number,
+        c.name AS company_name,
+        v.id AS vendor_id, v.code AS vendor_code, v.name AS vendor_name
+    FROM purchase_order po
+    JOIN buyer_estimate be ON be.id = po.estimate_id
+    JOIN company c         ON c.id  = be.company_id
+    JOIN vendors v         ON v.id  = po.vendor_id
+    WHERE po.id = %s
+"""
+
+GET_CREDIT_BPLS = """
+    SELECT id AS bpl_id, port_code, status, invoice_number, air_way_bill,
+           packed_date, expiry_date, uploaded_file_name
+    FROM box_packaging_list
+    WHERE po_id = %s
+    ORDER BY port_code
+"""
+
+# Accepted PO items with vendor price and the buyer's sold price/lb
+# (same estimate-item match as GET_FULFILLED_PO_REPORT)
+GET_CREDIT_PO_ITEMS = """
+    SELECT
+        poi.id AS po_item_id, poi.fish_name, poi.cut_name, poi.grade_name,
+        poi.fish_size, poi.port_code,
+        poi.total_per_kg AS vendor_price_per_kg,
+        poi.commission_per_kg,
+        poi.fulfilled_weight_kg, poi.fulfilled_weight_lbs,
+        bei.price AS buyer_price_per_lb,
+        COALESCE((
+            SELECT BOOL_OR(fs.credit_eligible)
+            FROM fish_species fs
+            WHERE fs.common_name = poi.fish_name
+        ), false) AS credit_eligible
+    FROM purchase_order po
+    JOIN purchase_order_item poi
+        ON  poi.po_id       = po.id
+        AND poi.is_accepted = 'Y'
+    LEFT JOIN LATERAL (
+        SELECT bei.price
+        FROM buyer_estimate_item bei
+        WHERE bei.buyer_estimate_id             = po.estimate_id
+          AND bei.vendor_id                     = po.vendor_id
+          AND bei.port_code                     = poi.port_code
+          AND COALESCE(bei.fish_size, '')        = COALESCE(poi.fish_size, '')
+          AND EXISTS (SELECT 1 FROM fish_species fs WHERE fs.id = bei.fish_species_id AND fs.common_name = poi.fish_name)
+          AND EXISTS (SELECT 1 FROM fish_cut     fc WHERE fc.id = bei.cut_id          AND fc.name        = poi.cut_name)
+          AND EXISTS (SELECT 1 FROM fish_grade   fg WHERE fg.id = bei.grade_id        AND fg.name        = poi.grade_name)
+        LIMIT 1
+    ) bei ON true
+    WHERE po.id = %s
+    ORDER BY poi.fish_name, poi.id
+"""
+
+GET_CREDIT_BPL_BOXES = """
+    SELECT
+        bi.id AS bpl_item_id, bi.bpl_id, bi.po_item_id, bi.box_number,
+        bi.num_pieces, bi.net_weight_kg,
+        bi.weight_range_from_kg, bi.weight_range_to_kg
+    FROM box_packaging_list_item bi
+    JOIN box_packaging_list bl ON bl.id = bi.bpl_id
+    WHERE bl.po_id = %s
+    ORDER BY bi.box_number, bi.id
+"""
+
+GET_CREDIT_BPL_PIECES = """
+    SELECT p.id AS bpl_piece_id, p.bpl_item_id, p.piece_number, p.weight_kg
+    FROM box_packaging_list_piece p
+    JOIN box_packaging_list_item bi ON bi.id = p.bpl_item_id
+    JOIN box_packaging_list bl      ON bl.id = bi.bpl_id
+    WHERE bl.po_id = %s
+    ORDER BY p.bpl_item_id, p.piece_number
+"""
+
+GET_PO_CREDIT = """
+    SELECT id, po_id, status, notes, created_by, submitted_by,
+           submitted_at, sent_at, created_at, updated_at
+    FROM po_credit
+    WHERE po_id = %s
+"""
+
+GET_PO_CREDIT_FOR_UPDATE = """
+    SELECT id, status FROM po_credit WHERE po_id = %s FOR UPDATE
+"""
+
+INSERT_PO_CREDIT = """
+    INSERT INTO po_credit (po_id, created_by)
+    VALUES (%s, %s)
+    ON CONFLICT (po_id) DO NOTHING
+"""
+
+UPDATE_PO_CREDIT_NOTES = """
+    UPDATE po_credit SET notes = %s, updated_at = NOW() WHERE id = %s
+"""
+
+UPDATE_PO_CREDIT_SUBMIT = """
+    UPDATE po_credit
+    SET status = 'submitted', submitted_by = %s, submitted_at = NOW(), updated_at = NOW()
+    WHERE id = %s
+"""
+
+UPDATE_PO_CREDIT_REOPEN = """
+    UPDATE po_credit
+    SET status = 'draft', submitted_by = NULL, submitted_at = NULL, updated_at = NOW()
+    WHERE id = %s
+"""
+
+DELETE_PO_CREDIT = """
+    DELETE FROM po_credit WHERE id = %s
+"""
+
+GET_PO_CREDIT_LINES = """
+    SELECT id, po_item_id, bpl_item_id, bpl_piece_id, weight_kg,
+           credit_per_lb, credit_amount, buyer_price_per_lb,
+           vendor_price_per_kg, reason_code, notes
+    FROM po_credit_line
+    WHERE credit_id = %s
+    ORDER BY po_item_id, bpl_item_id NULLS FIRST, bpl_piece_id NULLS FIRST
+"""
+
+DELETE_PO_CREDIT_LINES = """
+    DELETE FROM po_credit_line WHERE credit_id = %s
+"""
+
+INSERT_PO_CREDIT_LINE = """
+    INSERT INTO po_credit_line
+        (credit_id, po_item_id, bpl_item_id, bpl_piece_id, weight_kg,
+         credit_per_lb, credit_amount, buyer_price_per_lb, vendor_price_per_kg,
+         reason_code, notes)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+"""
+
 
 # =====================================================
 # QUERY MANAGER CLASS
@@ -1115,6 +1284,7 @@ class DatabaseQueries:
         'get_grade_by_name': GET_GRADE_BY_NAME,
         'insert_species': INSERT_FISH_SPECIES,
         'update_species': UPDATE_FISH_SPECIES,
+        'update_species_credit_eligible': UPDATE_FISH_SPECIES_CREDIT_ELIGIBLE,
         'deactivate_species': DEACTIVATE_FISH_SPECIES,
         'insert_cut': INSERT_FISH_CUT,
         'update_cut': UPDATE_FISH_CUT,
@@ -1210,4 +1380,22 @@ class DatabaseQueries:
         'update_status_sent': UPDATE_BPL_STATUS_SENT,
         'update_upload': UPDATE_BPL_UPLOAD,
         'insert_upload': INSERT_BPL_UPLOAD,
+    }
+
+    CREDITS = {
+        'get_po_header': GET_CREDIT_PO_HEADER,
+        'get_bpls': GET_CREDIT_BPLS,
+        'get_po_items': GET_CREDIT_PO_ITEMS,
+        'get_bpl_boxes': GET_CREDIT_BPL_BOXES,
+        'get_bpl_pieces': GET_CREDIT_BPL_PIECES,
+        'get': GET_PO_CREDIT,
+        'get_for_update': GET_PO_CREDIT_FOR_UPDATE,
+        'insert': INSERT_PO_CREDIT,
+        'update_notes': UPDATE_PO_CREDIT_NOTES,
+        'submit': UPDATE_PO_CREDIT_SUBMIT,
+        'reopen': UPDATE_PO_CREDIT_REOPEN,
+        'delete': DELETE_PO_CREDIT,
+        'get_lines': GET_PO_CREDIT_LINES,
+        'delete_lines': DELETE_PO_CREDIT_LINES,
+        'insert_line': INSERT_PO_CREDIT_LINE,
     }

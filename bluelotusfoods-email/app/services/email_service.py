@@ -8,9 +8,9 @@ from email import encoders
 from typing import Optional
 import aiosmtplib
 from app.core.settings import settings
-from app.schemas.email import VendorQuoteData, EmailResponse, SendBPLEmailRequest, SendBPLUploadedEmailRequest
+from app.schemas.email import VendorQuoteData, EmailResponse, SendBPLEmailRequest, SendBPLUploadedEmailRequest, SendCreditOwnerEmailRequest
 import base64
-from app.services.pdf_generator import generate_vendor_quote_pdf, generate_estimate_pdf, generate_bpl_owner_pdf, generate_bpl_vendor_pdf
+from app.services.pdf_generator import generate_vendor_quote_pdf, generate_estimate_pdf, generate_bpl_owner_pdf, generate_bpl_vendor_pdf, generate_credit_owner_pdf
 import structlog
 
 logger = structlog.get_logger()
@@ -1020,6 +1020,73 @@ class EmailService:
         except Exception as e:
             logger.error(f"Failed to send BPL emails: {str(e)}", error=str(e))
             return EmailResponse(success=False, message=f"Failed to send BPL emails: {str(e)}")
+
+    async def send_credit_owner_email(self, request: SendCreditOwnerEmailRequest) -> EmailResponse:
+        """Send the buyer credit note (BPL + credit columns, all KG) to the owner only."""
+        try:
+            credit_data = request.model_dump()
+            pdf = generate_credit_owner_pdf(credit_data)
+            logger.info(f"Generated credit note PDF for {request.po_number}: {len(pdf)} bytes")
+
+            if settings.email_simulation_mode:
+                logger.warning("Email simulation mode - credit note PDF generated, SMTP skipped")
+                return EmailResponse(
+                    success=True,
+                    message="Credit note email simulation successful - PDF generated, SMTP skipped",
+                    email_id=f"credit_{request.po_number}_simulation"
+                )
+
+            if not settings.smtp_username or not settings.smtp_password or not settings.from_email:
+                logger.warning("SMTP not configured, skipping credit note email")
+                return EmailResponse(success=False, message="Email service not configured (missing SMTP credentials)")
+
+            import pytz
+            now_ct = datetime.now(pytz.timezone('US/Central')).strftime('%m/%d/%Y %I:%M %p')
+            safe_po = request.po_number.replace(' ', '_')
+
+            msg = MIMEMultipart()
+            msg["From"] = f"{settings.from_name} <{settings.from_email}>"
+            msg["To"] = request.owner_email
+            msg["Subject"] = (f"Credit Note - {request.vendor_name} - {request.po_number} - "
+                              f"-${request.credit_amount:,.2f} - {now_ct}")
+
+            body = f"""
+            <html><body style="font-family:Arial,sans-serif;color:#1e293b;">
+            <h2 style="color:#0A3D5C;">Buyer Credit Submitted</h2>
+            <p>A buyer credit was submitted{f" by <b>{request.submitted_by}</b>" if request.submitted_by else ""} for:</p>
+            <ul>
+                <li><b>PO:</b> {request.po_number} (Port {request.port_code})</li>
+                <li><b>Buyer:</b> {request.company_name} &middot; Estimate {request.estimate_number}</li>
+                <li><b>Vendor:</b> {request.vendor_name}</li>
+                <li><b>Invoice:</b> {request.invoice_number or 'N/A'} &middot; <b>AWB:</b> {request.air_way_bill or 'N/A'}</li>
+            </ul>
+            <table style="border-collapse:collapse;font-size:14px;">
+                <tr><td style="padding:2px 16px 2px 0;">Vendor invoice</td><td style="text-align:right;">${request.vendor_invoice:,.2f}</td></tr>
+                <tr><td style="padding:2px 16px 2px 0;">Credit</td><td style="text-align:right;color:#BE123C;">-${request.credit_amount:,.2f}</td></tr>
+                <tr><td style="padding:2px 16px 2px 0;border-top:1px solid #cbd5e1;"><b>Net vendor invoice</b></td>
+                    <td style="text-align:right;border-top:1px solid #cbd5e1;"><b>${request.net_vendor_invoice:,.2f}</b></td></tr>
+            </table>
+            <p>The attached PDF lists every credited fish with its credit and final price per KG.</p>
+            <hr style="border:none;border-top:1px solid #e5e7eb;margin:16px 0;">
+            <p style="font-size:12px;color:#6b7280;">&copy; Blue Lotus Foods LLC</p>
+            </body></html>
+            """
+            msg.attach(MIMEText(body, "html"))
+
+            att = MIMEBase('application', 'pdf')
+            att.set_payload(pdf)
+            encoders.encode_base64(att)
+            att.add_header('Content-Disposition', f'attachment; filename="Credit_{safe_po}_{request.port_code}.pdf"')
+            msg.attach(att)
+
+            await self._send_email(msg)
+            logger.info(f"Credit note email sent to owner {request.owner_email}")
+            return EmailResponse(success=True, message="Credit note emailed to owner",
+                                 email_id=f"credit_{request.po_number}")
+
+        except Exception as e:
+            logger.error(f"Failed to send credit note email: {str(e)}", error=str(e))
+            return EmailResponse(success=False, message=f"Failed to send credit note email: {str(e)}")
 
     async def send_bpl_uploaded_emails(self, request: SendBPLUploadedEmailRequest) -> EmailResponse:
         """

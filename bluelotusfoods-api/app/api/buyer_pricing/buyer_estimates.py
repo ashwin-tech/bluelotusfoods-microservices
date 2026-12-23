@@ -490,6 +490,7 @@ class POItemRequest(BaseModel):
     total_per_kg: float
     order_weight_lbs: float
     order_weight_kg: int
+    commission_per_kg: float = 0  # from the vendor's quote product; deducted from what BLF pays the vendor
 
 
 class CreatePORequest(BaseModel):
@@ -570,7 +571,7 @@ async def create_purchase_order(request: CreatePORequest):
                             (po_id, item.fish_name, item.cut_name, item.grade_name, item.fish_size,
                              item.port_code, item.destination_name, item.price_per_kg,
                              item.airfreight_per_kg, item.total_per_kg,
-                             item.order_weight_lbs, item.order_weight_kg)
+                             item.order_weight_lbs, item.order_weight_kg, item.commission_per_kg)
                         )
 
                     created.append({
