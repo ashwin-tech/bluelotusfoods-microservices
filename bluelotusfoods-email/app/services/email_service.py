@@ -1091,7 +1091,7 @@ class EmailService:
     async def send_bpl_uploaded_emails(self, request: SendBPLUploadedEmailRequest) -> EmailResponse:
         """
         Send BPL emails with vendor's uploaded document as attachment.
-        Sent to both owner and vendor. No PDF generation — raw file attached.
+        Sent to both owner and vendor. No PDF generation - raw file attached.
         """
         try:
             file_bytes = base64.b64decode(request.attachment_bytes)

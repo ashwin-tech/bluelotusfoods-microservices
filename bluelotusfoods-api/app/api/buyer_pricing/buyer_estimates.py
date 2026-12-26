@@ -81,7 +81,7 @@ async def save_buyer_estimate(request: SaveBuyerEstimateRequest):
                 from datetime import datetime
                 now = datetime.now()
                 
-                # Step 1: INSERT with placeholder — let PostgreSQL assign the id via SERIAL.
+                # Step 1: INSERT with placeholder - let PostgreSQL assign the id via SERIAL.
                 # Step 2: Use the RETURNING id to build EST-YYYY-MM-<id>, then UPDATE.
                 # This is concurrency-safe (unlike SELECT MAX(id)+1 which has race conditions).
                 cur.execute(DatabaseQueries.BUYER_ESTIMATES['insert_estimate'], (
@@ -680,7 +680,7 @@ async def get_pos_by_estimate(estimate_id: int):
 @router.get("/reports/fulfilled-pos")
 def get_fulfilled_pos_report(week_start: Optional[str] = None):
     """
-    Report: fulfilled PO items for the given week (Monday–Sunday).
+    Report: fulfilled PO items for the given week (Monday-Sunday).
     week_start must be an ISO date string (YYYY-MM-DD); defaults to current week.
     """
     from datetime import date, timedelta

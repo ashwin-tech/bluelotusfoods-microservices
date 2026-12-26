@@ -451,6 +451,16 @@ async def send_bpl_email(po_id: int, port_code: str, request: SendBPLEmailReques
                 if not bpl_row:
                     raise HTTPException(status_code=404, detail="No BPL found for this PO and port")
 
+                # Guards: only a completed BPL on an active (accepted/fulfilled) PO can be sent.
+                # Fulfilled is allowed so a BPL can still go out if the PO was marked fulfilled first.
+                if po_row['status'] not in ('accepted', 'fulfilled'):
+                    raise HTTPException(status_code=400, detail=f"Cannot send BPL: PO is {po_row['status']}")
+                if bpl_row['status'] == 'sent':
+                    raise HTTPException(status_code=400, detail=f"BPL for port {port_code} has already been sent")
+                if bpl_row['status'] != 'completed':
+                    raise HTTPException(status_code=400,
+                                        detail="BPL is still a draft. Open Edit BPL and click Save & Complete first.")
+
                 bpl_id = bpl_row['id']
                 is_upload_mode = bool(bpl_row.get('uploaded_file_path'))
 
@@ -565,6 +575,7 @@ async def send_bpl_email(po_id: int, port_code: str, request: SendBPLEmailReques
                 logger.info(f"✅ BPL email sent: {email_result}")
 
                 # 8) Update BPL status to 'sent', then pre-populate fulfilled weight on PO
+                warning = None
                 if email_result.get("success"):
                     with get_conn() as conn2:
                         try:
@@ -594,16 +605,20 @@ async def send_bpl_email(po_id: int, port_code: str, request: SendBPLEmailReques
                                     )
                                     logger.info(f"PO {po_id} auto-fulfilled on BPL send")
                                 except HTTPException:
-                                    # PO may already be fulfilled or in another state — ignore
+                                    # PO may already be fulfilled or in another state - ignore
                                     pass
 
                                 conn2.commit()
                         except Exception as db_err:
                             logger.error(f"Failed to update BPL status/weight: {db_err}")
+                            # Emails already went out; tell the vendor so they don't resend
+                            warning = ("BPL emails were sent, but the BPL could not be marked as sent. "
+                                       "Do not resend - contact Blue Lotus Foods.")
 
                 return {
                     "success": email_result.get("success", True),
                     "message": email_result.get("message", "BPL emails sent"),
+                    "warning": warning,
                 }
 
         except httpx.RequestError as e:
@@ -699,7 +714,7 @@ def accept_port(po_id: int, port_code: str, request: PortAcceptRequest):
                     cur.execute(
                         DatabaseQueries.PURCHASE_ORDERS['insert_audit'],
                         (po_id, 'fulfilled', 'accepted', 'vendor',
-                         request.actor_name, request.actor_code, f"Port {port_code} accepted — awaiting BPL")
+                         request.actor_name, request.actor_code, f"Port {port_code} accepted - awaiting BPL")
                     )
 
                 conn.commit()
@@ -769,6 +784,16 @@ def manually_fulfill_po(po_id: int, request: ManualFulfillRequest):
     with get_conn() as conn:
         try:
             with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                # A BPL that exists but was never sent would be stranded: sending it is what
+                # fulfils the PO. Manual fulfil is only for POs shipped without a BPL.
+                cur.execute(DatabaseQueries.BPL['get_for_po'], (po_id,))
+                unsent = [b['port_code'] for b in cur.fetchall() if b['status'] != 'sent']
+                if unsent:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"The BPL for port {', '.join(unsent)} has not been sent. "
+                               f"Send the BPL instead - it marks the PO fulfilled.",
+                    )
                 _transition_po_status(
                     cur, po_id,
                     allowed_from=['accepted'],

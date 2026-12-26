@@ -267,7 +267,7 @@ INSERT_EMAIL_LOG = """
 # ESTIMATES QUERIES  (buyer_pricing/estimates.py)
 # =====================================================
 
-# Base query — dynamic vendor/port/date filters and ORDER BY are appended in code
+# Base query - dynamic vendor/port/date filters and ORDER BY are appended in code
 SEARCH_ESTIMATES_BASE = """
     SELECT
         q.id as quote_id,
@@ -284,7 +284,7 @@ SEARCH_ESTIMATES_BASE = """
         fg.name as grade,
         CASE
             WHEN fsz.lbs_max IS NOT NULL
-                THEN fsz.lbs_label::float8::text || '–' || fsz.lbs_max::float8::text
+                THEN fsz.lbs_label::float8::text || '-' || fsz.lbs_max::float8::text
             WHEN fsz.lbs_label IS NOT NULL
                 THEN fsz.lbs_label::float8::text
             ELSE qp.weight_range::text
@@ -319,7 +319,7 @@ GET_BUYER_PORTS = """
     WHERE b.id = %s
 """
 
-# Base query — dynamic date filters and ORDER BY are appended in code
+# Base query - dynamic date filters and ORDER BY are appended in code
 GET_BUYER_ESTIMATES_BY_PORT_BASE = """
     SELECT
         q.id as quote_id,
@@ -541,6 +541,7 @@ GET_BUYER_EMAILS_FOR_ESTIMATE = """
     )
     AND email IS NOT NULL
     AND is_email_enabled = true
+    AND COALESCE(active, TRUE)
 """
 
 GET_VENDOR_QUOTES_HEADER = """
@@ -844,7 +845,7 @@ GET_FULFILLED_PO_REPORT = """
         clearing_bracket,
         po_item_id, credit_status, credit_amount, credit_eligible,
         -- Vendor commission: on the full fulfilled weight, never reduced by credits.
-        -- BLF pays the vendor: invoice − commission − credit.
+        -- BLF pays the vendor: invoice - commission - credit.
         commission_per_kg,
         ROUND((commission_per_kg * fulfilled_weight_kg)::numeric, 2)  AS commission_total,
         ROUND((commission_per_kg / 2.205)::numeric, 2)               AS commission_per_lb,
@@ -979,7 +980,7 @@ INSERT_BPL_PIECE = """
 
 GET_PO_FOR_BPL_EMAIL = """
     SELECT
-        po.id, po.po_number, po.vendor_id,
+        po.id, po.po_number, po.vendor_id, po.status,
         v.name AS vendor_name,
         v.contact_email AS vendor_email,
         v.country AS vendor_country
@@ -989,7 +990,7 @@ GET_PO_FOR_BPL_EMAIL = """
 """
 
 GET_BPL_HEADER = """
-    SELECT id, invoice_number, air_way_bill, packed_date, expiry_date,
+    SELECT id, status, invoice_number, air_way_bill, packed_date, expiry_date,
            uploaded_file_path, uploaded_file_name
     FROM box_packaging_list
     WHERE po_id = %s AND port_code = %s
@@ -1047,7 +1048,7 @@ GET_ALL_BUYERS = """
     SELECT b.id, b.name, b.email, b.company_id, c.name AS company_name, b.active
     FROM buyers b
     JOIN company c ON b.company_id = c.id
-    WHERE b.active = TRUE
+    WHERE b.active = TRUE AND COALESCE(c.active, TRUE)
     ORDER BY c.name, b.name
 """
 
@@ -1070,7 +1071,7 @@ GET_BUYERS_BY_COMPANY = """
     SELECT b.id, b.name, b.email, b.company_id, c.name AS company_name, b.active
     FROM buyers b
     JOIN company c ON b.company_id = c.id
-    WHERE b.company_id = %s AND b.active = TRUE
+    WHERE b.company_id = %s AND b.active = TRUE AND COALESCE(c.active, TRUE)
     ORDER BY b.name
 """
 
@@ -1240,6 +1241,85 @@ INSERT_PO_CREDIT_LINE = """
 
 
 # =====================================================
+# ADMIN: COMPANIES + COMPANY USERS (buyers table)
+# =====================================================
+LIST_COMPANIES = """
+    SELECT id, name, address, phone, COALESCE(active, TRUE) AS active
+    FROM company
+    ORDER BY COALESCE(active, TRUE) DESC, name
+"""
+
+LIST_ALL_COMPANY_USERS = """
+    SELECT id, company_id, name, email, phone, role,
+           COALESCE(active, TRUE) AS active, COALESCE(is_email_enabled, TRUE) AS is_email_enabled
+    FROM buyers
+    WHERE company_id IS NOT NULL
+    ORDER BY COALESCE(active, TRUE) DESC, name
+"""
+
+LIST_ALL_COMPANY_PORTS = """
+    SELECT cp.company_id, d.id, d.code, d.name
+    FROM company_ports cp
+    JOIN dictionary d ON d.id = cp.port_id
+    ORDER BY d.code
+"""
+
+GET_DESTINATION_PORT_IDS = """
+    SELECT id FROM dictionary WHERE category = 'DESTINATION' AND id = ANY(%s)
+"""
+
+FIND_COMPANY_BY_NAME = """
+    SELECT id FROM company WHERE lower(trim(name)) = lower(trim(%s)) AND id <> %s
+"""
+
+INSERT_COMPANY = """
+    INSERT INTO company (name, address, phone, active, created_by)
+    VALUES (%s, %s, %s, TRUE, 'admin')
+    RETURNING id
+"""
+
+UPDATE_COMPANY = """
+    UPDATE company SET name = %s, address = %s, phone = %s, active = %s, modified_by = 'admin'
+    WHERE id = %s
+    RETURNING id
+"""
+
+SET_COMPANY_ACTIVE = """
+    UPDATE company SET active = %s, modified_by = 'admin' WHERE id = %s RETURNING id
+"""
+
+DELETE_COMPANY_PORTS = """
+    DELETE FROM company_ports WHERE company_id = %s
+"""
+
+INSERT_COMPANY_PORT = """
+    INSERT INTO company_ports (company_id, port_id, created_by) VALUES (%s, %s, 'admin')
+"""
+
+FIND_COMPANY_USER_BY_EMAIL = """
+    SELECT id FROM buyers
+    WHERE company_id = %s AND lower(trim(email)) = lower(trim(%s)) AND id <> %s AND COALESCE(active, TRUE)
+"""
+
+INSERT_COMPANY_USER = """
+    INSERT INTO buyers (name, company_id, email, phone, role, active, is_email_enabled, created_by)
+    VALUES (%s, %s, %s, %s, %s, TRUE, %s, 'admin')
+    RETURNING id
+"""
+
+UPDATE_COMPANY_USER = """
+    UPDATE buyers SET name = %s, email = %s, phone = %s, role = %s, active = %s,
+                      is_email_enabled = %s, modified_by = 'admin'
+    WHERE id = %s AND company_id = %s
+    RETURNING id
+"""
+
+SET_COMPANY_USER_ACTIVE = """
+    UPDATE buyers SET active = %s, modified_by = 'admin' WHERE id = %s AND company_id = %s RETURNING id
+"""
+
+
+# =====================================================
 # QUERY MANAGER CLASS
 # =====================================================
 class DatabaseQueries:
@@ -1398,4 +1478,21 @@ class DatabaseQueries:
         'get_lines': GET_PO_CREDIT_LINES,
         'delete_lines': DELETE_PO_CREDIT_LINES,
         'insert_line': INSERT_PO_CREDIT_LINE,
+    }
+
+    COMPANIES = {
+        'list': LIST_COMPANIES,
+        'list_users': LIST_ALL_COMPANY_USERS,
+        'list_ports': LIST_ALL_COMPANY_PORTS,
+        'valid_port_ids': GET_DESTINATION_PORT_IDS,
+        'find_by_name': FIND_COMPANY_BY_NAME,
+        'insert': INSERT_COMPANY,
+        'update': UPDATE_COMPANY,
+        'set_active': SET_COMPANY_ACTIVE,
+        'delete_ports': DELETE_COMPANY_PORTS,
+        'insert_port': INSERT_COMPANY_PORT,
+        'find_user_by_email': FIND_COMPANY_USER_BY_EMAIL,
+        'insert_user': INSERT_COMPANY_USER,
+        'update_user': UPDATE_COMPANY_USER,
+        'set_user_active': SET_COMPANY_USER_ACTIVE,
     }

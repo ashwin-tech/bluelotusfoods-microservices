@@ -34,7 +34,7 @@ def release_connection(conn):
 @contextmanager
 def get_conn():
     conn = db_pool.getconn()
-    # Validate connection — replace if stale (e.g. after Cloud Run idle period)
+    # Validate connection - replace if stale (e.g. after Cloud Run idle period)
     if conn.closed != 0:
         db_pool.putconn(conn, close=True)
         conn = db_pool.getconn()
