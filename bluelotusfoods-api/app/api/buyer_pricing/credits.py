@@ -5,19 +5,19 @@ A credit is a $/lb reduction on a fish. The buyer grades fish after delivery,
 and the same dollar amount is passed down to the vendor:
 
     credit $          = credit_per_lb × weight_lbs   (weight from the BPL)
-    buyer net $/lb    = sold $/lb − credit_per_lb
+    buyer net $/lb    = sold $/lb - credit_per_lb
     vendor credit $   = credit $                     (pass-through)
     vendor credit/kg  = credit_per_lb × 2.205   (canonical KG_TO_LBS)
-    vendor net $/kg   = vendor $/kg − commission/kg − vendor credit/kg
+    vendor net $/kg   = vendor $/kg - commission/kg - vendor credit/kg
 
 Commission (per KG, from the vendor's quote) is never reduced by a credit and
-a credit is never reduced by commission. BLF pays invoice − commission − credit. The owner
+a credit is never reduced by commission. BLF pays invoice - commission - credit. The owner
 credit note shows prices already net of commission and never names it.
 
 Credits attach to the most specific BPL level available:
-    piece — per-fish BPL (bpl_item_id + bpl_piece_id)
-    box   — range-mode box with no pieces (bpl_item_id only)
-    item  — uploaded BPL file with no boxes (neither)
+    piece - per-fish BPL (bpl_item_id + bpl_piece_id)
+    box   - range-mode box with no pieces (bpl_item_id only)
+    item  - uploaded BPL file with no boxes (neither)
 
 Only species flagged fish_species.credit_eligible (set in Admin) can be credited.
 

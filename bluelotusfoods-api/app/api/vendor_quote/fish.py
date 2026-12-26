@@ -132,7 +132,7 @@ def delete_fish_cut(cut_id: int):
                 return {"success": True}
             except Exception as e:
                 conn.rollback()
-                raise HTTPException(status_code=400, detail="Cannot delete — cut is still referenced by existing quotes or sizes")
+                raise HTTPException(status_code=400, detail="Cannot delete - cut is still referenced by existing quotes or sizes")
 
 
 @router.put("/cut/{cut_id}")
@@ -190,7 +190,7 @@ def delete_fish_grade(grade_id: int):
                 return {"success": True}
             except Exception as e:
                 conn.rollback()
-                raise HTTPException(status_code=400, detail="Cannot delete — grade is still referenced by existing quotes")
+                raise HTTPException(status_code=400, detail="Cannot delete - grade is still referenced by existing quotes")
 
 
 @router.put("/grade/{grade_id}")

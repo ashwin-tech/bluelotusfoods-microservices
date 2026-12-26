@@ -579,13 +579,13 @@ def generate_vendor_quote_pdf(quote_data: dict) -> bytes:
             if date_to_ports:
                 arrival_parts = [f"{', '.join(ports)}: {dt}" for dt, ports in date_to_ports.items()]
                 arrival_str = ', '.join(arrival_parts)
-                dest_label = f"<b>Port</b>  :  Arrival Date — {arrival_str}"
+                dest_label = f"<b>Port</b>  :  Arrival Date - {arrival_str}"
             else:
                 dest_label = f"<b>Port</b>"
 
             # Weight range note (only if any dest in group has min/max)
             wt_parts = [
-                f"{d.get('destination')}: {d.get('min_weight')}–{d.get('max_weight')} kg"
+                f"{d.get('destination')}: {d.get('min_weight')}-{d.get('max_weight')} kg"
                 for d in group_dests if d.get('min_weight') and d.get('max_weight')
             ]
             if wt_parts:
@@ -696,7 +696,7 @@ def generate_bpl_owner_pdf(bpl_data: Dict[str, Any]) -> bytes:
 def generate_bpl_vendor_pdf(bpl_data: Dict[str, Any]) -> bytes:
     """
     Generate a plain BPL PDF for the vendor.
-    Includes vendor name/details, shipment info, and box details — no BLF branding.
+    Includes vendor name/details, shipment info, and box details - no BLF branding.
     """
     import io
 
@@ -840,7 +840,7 @@ def _fmt_weight_range(from_kg: float, to_kg: float) -> str:
             return f"{round(lbs * 16)}oz"
         rounded = round(lbs * 2) / 2
         return f"{rounded:.1f}lbs"
-    return f"{kg_to_display(from_kg)} \u2013 {kg_to_display(to_kg)}"
+    return f"{kg_to_display(from_kg)} - {kg_to_display(to_kg)}"
 
 
 def _build_bpl_box_tables(elements, bpl_data: Dict[str, Any], styles, accent_color, owner_mode=False):
@@ -1031,14 +1031,14 @@ def _build_bpl_box_tables(elements, bpl_data: Dict[str, Any], styles, accent_col
 
 
 # ═══════════════════════════════════════════════════════════
-# BUYER CREDIT NOTE (owner only) — reuses the owner BPL layout
+# BUYER CREDIT NOTE (owner only) - reuses the owner BPL layout
 # ═══════════════════════════════════════════════════════════
 
 
 def generate_credit_owner_pdf(credit_data: Dict[str, Any]) -> bytes:
     """
     Owner credit note: the detailed BPL with credit columns added.
-    Everything is in KG — credit $/kg, final vendor $/kg, credit $.
+    Everything is in KG - credit $/kg, final vendor $/kg, credit $.
     """
     import io
 
@@ -1066,7 +1066,7 @@ def generate_credit_owner_pdf(credit_data: Dict[str, Any]) -> bytes:
         return f"{v:,.2f}"
 
     def credit_cols(credits):
-        """Stacked lines for the credit columns, one line per fish ('—' if not credited)."""
+        """Stacked lines for the credit columns, one line per fish ('-' if not credited)."""
         per_kg, final, amount, reason = [], [], [], []
         for c in credits:
             if c:
@@ -1076,7 +1076,7 @@ def generate_credit_owner_pdf(credit_data: Dict[str, Any]) -> bytes:
                 reason.append(esc(c['reason']))
             else:
                 # &nbsp; keeps an empty line so reasons stay aligned with their fish
-                per_kg.append('—'); final.append('—'); amount.append('—'); reason.append('&nbsp;')
+                per_kg.append('-'); final.append('-'); amount.append('-'); reason.append('&nbsp;')
         return [Paragraph('<br/>'.join(per_kg), cell_r), Paragraph('<br/>'.join(final), cell_r),
                 Paragraph('<br/>'.join(amount), cell_r), Paragraph('<br/>'.join(reason), cell)]
 
@@ -1109,10 +1109,10 @@ def generate_credit_owner_pdf(credit_data: Dict[str, Any]) -> bytes:
         boxes = item.get('boxes', [])
 
         if not boxes:
-            # Uploaded BPL — one credit on the whole product
+            # Uploaded BPL - one credit on the whole product
             wt = float(item['invoice_weight_kg'])
             total_kg = wt
-            table_data.append(['—', '—', Paragraph('Whole product', cell), *credit_cols([item.get('credit')]),
+            table_data.append(['-', '-', Paragraph('Whole product', cell), *credit_cols([item.get('credit')]),
                                f"{wt:,.1f}"])
 
         for box in boxes:
@@ -1125,7 +1125,7 @@ def generate_credit_owner_pdf(credit_data: Dict[str, Any]) -> bytes:
             else:
                 from_kg, to_kg = box.get('weight_range_from_kg'), box.get('weight_range_to_kg')
                 weights = Paragraph(
-                    f"Range {float(from_kg):.3f}–{float(to_kg):.3f}" if from_kg is not None and to_kg is not None
+                    f"Range {float(from_kg):.3f}-{float(to_kg):.3f}" if from_kg is not None and to_kg is not None
                     else 'Whole box', cell)
                 credits = [box.get('credit')]
                 box_kg = float(box.get('net_weight_kg', 0))
@@ -1135,7 +1135,7 @@ def generate_credit_owner_pdf(credit_data: Dict[str, Any]) -> bytes:
 
         table_data.append(['', '', '', '', '',
                            Paragraph(f"<font color='{credit_red}'><b>-{money(item['credit_amount'])}</b></font>", cell_r)
-                           if item['credit_amount'] else '—',
+                           if item['credit_amount'] else '-',
                            '', f"{total_kg:,.1f}"])
 
         t = Table(table_data, colWidths=[0.45*inch, 0.45*inch, 1.3*inch, 0.95*inch,
@@ -1165,7 +1165,7 @@ def generate_credit_owner_pdf(credit_data: Dict[str, Any]) -> bytes:
     sum_data = [['', 'Wt (KG)', 'Vendor ($/KG)', 'Invoice ($)', 'Credit ($)', 'Net ($)']]
     for label, kg, price, invoice, credit in summary:
         sum_data.append([Paragraph(label, hdr), f"{kg:,.1f}", money(price), money(invoice),
-                         f"-{money(credit)}" if credit else '—', money(invoice - credit)])
+                         f"-{money(credit)}" if credit else '-', money(invoice - credit)])
     sum_data.append([Paragraph('<b>Total</b>', hdr), f"{sum(r[1] for r in summary):,.1f}", '',
                      money(credit_data['vendor_invoice']), f"-{money(credit_data['credit_amount'])}",
                      money(credit_data['net_vendor_invoice'])])
