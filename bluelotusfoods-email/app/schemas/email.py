@@ -38,6 +38,7 @@ class QuoteSize(BaseModel):
     weight_range: Union[str, float, int]  # Accept various numeric types
     price_per_kg: Union[str, float, int]  # Accept various numeric types
     quantity: Union[str, float, int]
+    commission_per_kg: Optional[Union[str, float, int]] = 0  # vendor commission to BLF, per KG
 
 
 class VendorQuoteData(BaseModel):

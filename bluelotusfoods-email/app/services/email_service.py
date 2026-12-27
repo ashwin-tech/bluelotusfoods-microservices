@@ -266,6 +266,7 @@ class EmailService:
                 <td>{product.grade_name}</td>
                 <td>{product.weight_range}</td>
                 <td>${product.price_per_kg}/kg</td>
+                <td>${float(product.commission_per_kg or 0):.2f}/kg</td>
                 <td>{product.quantity}</td>
             </tr>
             """
@@ -336,6 +337,7 @@ class EmailService:
                                 <th>Grade</th>
                                 <th>Weight Range</th>
                                 <th>Price/kg</th>
+                                <th>Commission/kg</th>
                                 <th>Quantity</th>
                             </tr>
                         </thead>

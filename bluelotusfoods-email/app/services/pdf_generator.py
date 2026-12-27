@@ -387,6 +387,22 @@ def get_pdf_filename(estimate_number: str) -> str:
     return f"{date_str}-BLF-Pricing-{estimate_number}.pdf"
 
 
+def _section_bar(markup: str, width: float, color: str = '#0A3D5C', font_size: int = 12) -> Table:
+    """Full-width colored bar with white text. A one-cell table (not a Paragraph backColor)
+    so the bar always surrounds the text and long text wraps inside it."""
+    bar = Table([[Paragraph(markup, ParagraphStyle(
+        f'Bar{font_size}', fontSize=font_size, leading=font_size + 3, textColor=colors.white))]],
+        colWidths=[width])
+    bar.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor(color)),
+        ('LEFTPADDING', (0, 0), (-1, -1), 6),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+        ('TOPPADDING', (0, 0), (-1, -1), 4),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+    ]))
+    return bar
+
+
 def generate_vendor_quote_pdf(quote_data: dict) -> bytes:
     """
     Generate PDF for vendor quote confirmation
@@ -407,7 +423,12 @@ def generate_vendor_quote_pdf(quote_data: dict) -> bytes:
     
     elements = []
     styles = getSampleStyleSheet()
-    
+    page_width = 7.5*inch
+    header_cell = ParagraphStyle('QuoteHeadCell', fontSize=9, leading=11, fontName='Helvetica-Bold',
+                                 textColor=colors.HexColor('#0A3D5C'), alignment=TA_CENTER)
+    # Light blue table theme: pale header row, soft gridlines, alternating rows
+    th_bg, grid_c, alt_row = colors.HexColor('#DBEAFE'), colors.HexColor('#BFDBFE'), colors.HexColor('#F0F7FF')
+
     # Header with logo
     if os.path.exists(LOGO_PATH):
         logo_img = Image(LOGO_PATH, width=0.8*inch, height=0.8*inch)
@@ -416,18 +437,20 @@ def generate_vendor_quote_pdf(quote_data: dict) -> bytes:
             Paragraph("<b>Blue Lotus Foods LLC</b>", ParagraphStyle(
                 'BannerCenter',
                 fontSize=18,
+                leading=22,
                 textColor=colors.white,
                 alignment=TA_CENTER,
             )),
             Paragraph("<b>Quote Confirmation</b>", ParagraphStyle(
                 'BannerRight',
                 fontSize=14,
+                leading=17,
                 textColor=colors.white,
                 alignment=TA_RIGHT,
             ))
         ]]
-        
-        header_table = Table(header_data, colWidths=[1.5*inch, 4*inch, 2*inch])
+
+        header_table = Table(header_data, colWidths=[1.3*inch, 3.9*inch, 2.3*inch])
         header_table.setStyle(TableStyle([
             ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#0A3D5C')),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
@@ -439,19 +462,21 @@ def generate_vendor_quote_pdf(quote_data: dict) -> bytes:
         elements.append(header_table)
         elements.append(Spacer(1, 0.15*inch))
     
-    # Quote Information
-    info_data = [
-        ['Quote ID:', str(quote_data['quote_id']), 'Vendor:', quote_data['vendor_name']],
-        ['Fish Type:', quote_data['fish_type'], 'Country:', quote_data['country_of_origin']],
-        ['Valid Until:', format_date(quote_data['quote_valid_till']), 'Vendor Code:', quote_data['vendor_code']],
+    # Quote Information - Paragraph cells so long values (e.g. several fish types) wrap
+    # inside their column instead of running into the next label
+    label_style = ParagraphStyle('InfoLabel', fontSize=10, leading=13, fontName='Helvetica-Bold', textColor=colors.HexColor('#0A3D5C'))
+    value_style = ParagraphStyle('InfoValue', fontSize=10, leading=13)
+    info_rows = [
+        ('Quote ID:', quote_data['quote_id'], 'Vendor:', quote_data['vendor_name']),
+        ('Fish Type:', quote_data['fish_type'], 'Country:', quote_data['country_of_origin']),
+        ('Valid Until:', format_date(quote_data['quote_valid_till']), 'Vendor Code:', quote_data['vendor_code']),
     ]
-    
-    info_table = Table(info_data, colWidths=[1*inch, 2.5*inch, 1*inch, 2.5*inch])
+    info_data = [[Paragraph(esc(l1), label_style), Paragraph(esc(v1), value_style),
+                  Paragraph(esc(l2), label_style), Paragraph(esc(v2), value_style)]
+                 for l1, v1, l2, v2 in info_rows]
+
+    info_table = Table(info_data, colWidths=[1*inch, 2.65*inch, 1.15*inch, 2.7*inch])
     info_table.setStyle(TableStyle([
-        ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
-        ('FONTNAME', (2, 0), (2, -1), 'Helvetica-Bold'),
-        ('TEXTCOLOR', (0, 0), (0, -1), colors.HexColor('#0A3D5C')),
-        ('TEXTCOLOR', (2, 0), (2, -1), colors.HexColor('#0A3D5C')),
         ('VALIGN', (0, 0), (-1, -1), 'TOP'),
         ('TOPPADDING', (0, 0), (-1, -1), 4),
         ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
@@ -461,83 +486,68 @@ def generate_vendor_quote_pdf(quote_data: dict) -> bytes:
     
     # Destinations
     if quote_data.get('destinations'):
-        elements.append(Paragraph("<b>DESTINATIONS & LOGISTICS</b>", ParagraphStyle(
-            'SectionHeader',
-            fontSize=12,
-            textColor=colors.white,
-            backColor=colors.HexColor('#0A3D5C'),
-            spaceBefore=6,
-            spaceAfter=6,
-        )))
-        
+        elements.append(_section_bar("<b>DESTINATIONS & LOGISTICS</b>", page_width))
+        elements.append(Spacer(1, 0.08*inch))
+
+        dest_cell = ParagraphStyle('DestCell', fontSize=9, leading=11, alignment=TA_CENTER)
         dest_header = ['Destination', 'Airfreight/Kg', 'Arrival Date', 'Min Weight (kg)', 'Max Weight (kg)']
-        dest_data = [dest_header]
-        
+        dest_data = [[Paragraph(h, header_cell) for h in dest_header]]
+
         for dest in quote_data['destinations']:
-            dest_data.append([
+            dest_data.append([Paragraph(esc(v), dest_cell) for v in (
                 dest['destination'],
                 f"${dest['airfreight_per_kg']}",
                 dest['arrival_date'],
-                str(dest['min_weight']),
-                str(dest['max_weight'])
-            ])
-        
-        dest_table = Table(dest_data, colWidths=[2.2*inch, 1.2*inch, 1.2*inch, 1.2*inch, 1.2*inch], repeatRows=1)
+                dest['min_weight'],
+                dest['max_weight'],
+            )])
+
+        dest_table = Table(dest_data, colWidths=[2.3*inch, 1.3*inch, 1.3*inch, 1.3*inch, 1.3*inch], repeatRows=1)
         dest_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#0A3D5C')),
-            ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, 0), 10),
-            ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
-            ('GRID', (0, 0), (-1, -1), 1, colors.black),
-            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.lightgrey])
+            ('BACKGROUND', (0, 0), (-1, 0), th_bg),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+            ('GRID', (0, 0), (-1, -1), 0.5, grid_c),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, alt_row])
         ]))
         elements.append(dest_table)
         elements.append(Spacer(1, 0.2*inch))
     
     # Products
     if quote_data.get('sizes'):
-        elements.append(Paragraph("<b>PRODUCTS & PRICING</b>", ParagraphStyle(
-            'SectionHeader',
-            fontSize=12,
-            textColor=colors.white,
-            backColor=colors.HexColor('#0A3D5C'),
-            spaceBefore=6,
-            spaceAfter=6,
-        )))
-        
+        elements.append(_section_bar("<b>PRODUCTS & PRICING</b>", page_width))
+        elements.append(Spacer(1, 0.08*inch))
+
         # Use Paragraph style for wrapping cells
         cell_style = ParagraphStyle('CellWrap', fontSize=9, leading=11)
         cell_style_center = ParagraphStyle('CellWrapCenter', fontSize=9, leading=11, alignment=TA_CENTER)
-        
-        prod_header = ['Fish Type', 'Cut', 'Grade', 'Weight Range', 'Price/Kg', 'Quantity']
-        prod_data = [prod_header]
-        
+
+        prod_header = ['Fish Type', 'Cut', 'Grade', 'Weight Range', 'Price/Kg', 'Commission/Kg', 'Quantity']
+        prod_data = [[Paragraph(h, header_cell) for h in prod_header]]
+
         for size in quote_data['sizes']:
+            commission = float(size.get('commission_per_kg') or 0)
             prod_data.append([
                 Paragraph(esc(size['fish_type']), cell_style),
                 Paragraph(esc(size['cut_name']), cell_style_center),
                 Paragraph(esc(size['grade_name']), cell_style_center),
                 Paragraph(esc(size['weight_range']), cell_style_center),
-                Paragraph(f"${size['price_per_kg']}", cell_style_center),
+                Paragraph(f"${float(size['price_per_kg']):.2f}", cell_style_center),
+                Paragraph(f"${commission:.2f}", cell_style_center),
                 Paragraph(esc(size['quantity']), cell_style_center)
             ])
-        
-        prod_table = Table(prod_data, colWidths=[2*inch, 1*inch, 1*inch, 1*inch, 1*inch, 1*inch], repeatRows=1)
+
+        prod_table = Table(prod_data, colWidths=[1.65*inch, 1*inch, 0.75*inch, 1*inch, 0.95*inch, 1.2*inch, 0.95*inch], repeatRows=1)
         prod_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#0A3D5C')),
-            ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-            ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
-            ('ALIGN', (1, 1), (-1, -1), 'CENTER'),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, 0), 10),
-            ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
+            ('BACKGROUND', (0, 0), (-1, 0), th_bg),
+            ('TOPPADDING', (0, 0), (-1, 0), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, 0), 6),
             ('TOPPADDING', (0, 1), (-1, -1), 6),
             ('BOTTOMPADDING', (0, 1), (-1, -1), 6),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('GRID', (0, 0), (-1, -1), 1, colors.black),
-            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.lightgrey])
+            ('GRID', (0, 0), (-1, -1), 0.5, grid_c),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, alt_row])
         ]))
         elements.append(prod_table)
     
@@ -547,14 +557,7 @@ def generate_vendor_quote_pdf(quote_data: dict) -> bytes:
     
     if destinations and sizes:
         elements.append(Spacer(1, 0.25*inch))
-        elements.append(Paragraph("<b>QUOTE SUMMARY</b>", ParagraphStyle(
-            'SummaryHeader',
-            fontSize=12,
-            textColor=colors.white,
-            backColor=colors.HexColor('#0A3D5C'),
-            spaceBefore=6,
-            spaceAfter=6,
-        )))
+        elements.append(_section_bar("<b>QUOTE SUMMARY</b>", page_width))
         
         cell_normal = ParagraphStyle('SumCellNormal', fontSize=9, leading=11)
         cell_center = ParagraphStyle('SumCellCenter', fontSize=9, leading=11, alignment=TA_CENTER)
@@ -577,35 +580,27 @@ def generate_vendor_quote_pdf(quote_data: dict) -> bytes:
                 if d.get('arrival_date'):
                     date_to_ports[d['arrival_date']].append(d.get('destination', ''))
             if date_to_ports:
-                arrival_parts = [f"{', '.join(ports)}: {dt}" for dt, ports in date_to_ports.items()]
+                arrival_parts = [f"{esc(', '.join(ports))}: {esc(dt)}" for dt, ports in date_to_ports.items()]
                 arrival_str = ', '.join(arrival_parts)
-                dest_label = f"<b>Port</b>  :  Arrival Date - {arrival_str}"
+                dest_label = f"<b>Port</b> : Arrival Date - {arrival_str}"
             else:
                 dest_label = f"<b>Port</b>"
 
             # Weight range note (only if any dest in group has min/max)
             wt_parts = [
-                f"{d.get('destination')}: {d.get('min_weight')}-{d.get('max_weight')} kg"
+                esc(f"{d.get('destination')}: {d.get('min_weight')}-{d.get('max_weight')} kg")
                 for d in group_dests if d.get('min_weight') and d.get('max_weight')
             ]
             if wt_parts:
                 dest_label += f"  |  Weight: {', '.join(wt_parts)}"
 
             elements.append(Spacer(1, 0.1*inch))
-            elements.append(Paragraph(dest_label, ParagraphStyle(
-                'DestSubHeader',
-                fontSize=10,
-                textColor=colors.white,
-                backColor=colors.HexColor('#2563EB'),
-                spaceBefore=4,
-                spaceAfter=4,
-                leftIndent=4,
-                rightIndent=4,
-            )))
+            elements.append(_section_bar(dest_label, page_width, color='#2563EB', font_size=10))
+            elements.append(Spacer(1, 0.05*inch))
 
             # Table: Fish | Cut | Grade | Wt Range | Airfreight/kg | Price/kg | Total/kg
             sum_header = ['Fish', 'Cut', 'Grade', 'Wt/Fish (kg)', 'Airfreight/kg', 'Price/kg', 'Total/kg']
-            sum_data = [sum_header]
+            sum_data = [[Paragraph(h, header_cell) for h in sum_header]]
 
             for size in sizes:
                 price_per_kg = float(size.get('price_per_kg', 0))
@@ -620,19 +615,16 @@ def generate_vendor_quote_pdf(quote_data: dict) -> bytes:
                     Paragraph(f"${total_per_kg:.2f}", cell_right_bold),
                 ])
 
-            sum_table = Table(sum_data, colWidths=[1.6*inch, 0.8*inch, 0.8*inch, 0.9*inch, 1*inch, 0.9*inch, 0.9*inch], repeatRows=1)
+            sum_table = Table(sum_data, colWidths=[1.7*inch, 1*inch, 0.8*inch, 1*inch, 1.1*inch, 0.95*inch, 0.95*inch], repeatRows=1)
             sum_table.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#0A3D5C')),
-                ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-                ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
-                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 9),
-                ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
+                ('BACKGROUND', (0, 0), (-1, 0), th_bg),
+                ('TOPPADDING', (0, 0), (-1, 0), 6),
+                ('BOTTOMPADDING', (0, 0), (-1, 0), 6),
                 ('TOPPADDING', (0, 1), (-1, -1), 5),
                 ('BOTTOMPADDING', (0, 1), (-1, -1), 5),
                 ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-                ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#D1D5DB')),
-                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#F3F4F6')]),
+                ('GRID', (0, 0), (-1, -1), 0.5, grid_c),
+                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, alt_row]),
             ]))
             elements.append(sum_table)
     
