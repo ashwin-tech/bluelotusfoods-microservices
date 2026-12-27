@@ -245,10 +245,20 @@ GET_QUOTE_PRODUCTS = """
         fs.common_name as fish_type,
         fc.name as cut_name,
         fg.name as grade_name,
-        qp.weight_range,
+        -- A size picked from the list stores only its lower bound in weight_range;
+        -- show the full range from fish_size (kg) when there is one
+        CASE
+            WHEN fsz.kg_max IS NOT NULL
+                THEN fsz.kg_label::float8::text || '-' || fsz.kg_max::float8::text
+            WHEN fsz.kg_label IS NOT NULL
+                THEN fsz.kg_label::float8::text
+            ELSE qp.weight_range::text
+        END AS weight_range,
         qp.price_per_kg,
-        qp.quantity
+        qp.quantity,
+        qp.commission_per_kg
     FROM quote_product qp
+    LEFT JOIN fish_size fsz ON qp.fish_size_id = fsz.id
     JOIN fish_species fs ON qp.fish_id = fs.id
     JOIN fish_cut fc ON qp.cut = fc.id
     JOIN fish_grade fg ON qp.grade = fg.id
